@@ -88,7 +88,7 @@ const previewStrip = `        <!-- 9. FINANCIAL CALCULATORS PREVIEW STRIP -->
                         <svg class="btn-arrow" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
                     </a>
                     <p class="calc-strip-subtext">
-                        Loans &bull; Fixed Deposits &bull; Recurring Deposits &bull; Mutual Funds &bull; PPF &bull; Sukanya Samriddhi &bull; Life Insurance
+                        Loans (Home Loan, Loan Against Property, Personal Loan, Car Loan New &amp; Used, Education Loan, Business Loan) &bull; Mutual Funds (SIP &amp; Lumpsum) &bull; Insurance &bull; FD &bull; RD &bull; PPF &bull; Sukanya Samriddhi
                     </p>
                 </div>
             </div>
