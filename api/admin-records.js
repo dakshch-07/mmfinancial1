@@ -18,20 +18,44 @@ function getDataFilePath() {
     }
 }
 
+// Upstash Redis / Vercel KV REST config (zero-dependency)
+const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL || '';
+const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN || '';
+const REDIS_KEY = 'mmt_admin_store';
+
 // In-memory fallback cache
 let memoryStore = {
     enquiries: [],
     leads: []
 };
 
-function readStore() {
+async function readStore() {
+    if (REDIS_URL && REDIS_TOKEN) {
+        try {
+            const resp = await fetch(`${REDIS_URL}/get/${REDIS_KEY}`, {
+                headers: { Authorization: `Bearer ${REDIS_TOKEN}` }
+            });
+            if (resp.ok) {
+                const data = await resp.json();
+                if (data && data.result) {
+                    const parsed = typeof data.result === 'string' ? JSON.parse(data.result) : data.result;
+                    if (parsed && Array.isArray(parsed.enquiries) && Array.isArray(parsed.leads)) {
+                        return parsed;
+                    }
+                }
+                return { enquiries: [], leads: [] };
+            }
+        } catch (err) {
+            console.warn('Redis read error, falling back to local store:', err.message);
+        }
+    }
+
     const filePath = getDataFilePath();
     try {
         if (fs.existsSync(filePath)) {
             const raw = fs.readFileSync(filePath, 'utf8');
             const parsed = JSON.parse(raw);
             if (parsed && Array.isArray(parsed.enquiries) && Array.isArray(parsed.leads)) {
-                // Merge with in-memory to preserve records
                 const enqIds = new Set(parsed.enquiries.map(e => e.id));
                 memoryStore.enquiries.forEach(e => {
                     if (!enqIds.has(e.id)) parsed.enquiries.unshift(e);
@@ -50,8 +74,24 @@ function readStore() {
     return memoryStore;
 }
 
-function writeStore(store) {
+async function writeStore(store) {
     memoryStore = store;
+    if (REDIS_URL && REDIS_TOKEN) {
+        try {
+            await fetch(`${REDIS_URL}/set/${REDIS_KEY}`, {
+                method: 'POST',
+                headers: {
+                    Authorization: `Bearer ${REDIS_TOKEN}`,
+                    'Content-Type': 'application/json'
+                },
+                body: JSON.stringify(JSON.stringify(store))
+            });
+            return;
+        } catch (err) {
+            console.warn('Redis write error, falling back to local store:', err.message);
+        }
+    }
+
     const filePath = getDataFilePath();
     try {
         fs.writeFileSync(filePath, JSON.stringify(store, null, 2), 'utf8');
@@ -82,7 +122,7 @@ module.exports = async (req, res) => {
 
         // 1. PUBLIC ACTIONS: SAVE ENQUIRY / SAVE LEAD (from forms or calculators)
         if (action === 'save-enquiry' || (req.method === 'POST' && body.type === 'enquiry')) {
-            const store = readStore();
+            const store = await readStore();
             const enquiry = {
                 id: 'ENQ-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
                 type: 'enquiry',
@@ -101,13 +141,13 @@ module.exports = async (req, res) => {
             store.enquiries.unshift(enquiry);
             // Cap at 2000
             if (store.enquiries.length > 2000) store.enquiries.pop();
-            writeStore(store);
+            await writeStore(store);
 
             return res.status(200).json({ status: 'success', id: enquiry.id, message: 'Enquiry recorded' });
         }
 
         if (action === 'save-lead' || (req.method === 'POST' && body.type === 'lead')) {
-            const store = readStore();
+            const store = await readStore();
             const lead = {
                 id: 'LEAD-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
                 type: 'lead',
@@ -136,7 +176,7 @@ module.exports = async (req, res) => {
 
             store.leads.unshift(lead);
             if (store.leads.length > 2000) store.leads.pop();
-            writeStore(store);
+            await writeStore(store);
 
             return res.status(200).json({ status: 'success', id: lead.id, message: 'Lead recorded' });
         }
@@ -149,7 +189,7 @@ module.exports = async (req, res) => {
 
         // 3. ADMIN PRIVILEGED ACTIONS
         if (action === 'get-all' || req.method === 'GET') {
-            const store = readStore();
+            const store = await readStore();
             return res.status(200).json({
                 status: 'success',
                 counts: {
@@ -164,13 +204,13 @@ module.exports = async (req, res) => {
 
         if (action === 'update-status') {
             const { id, targetType, newStatus } = body;
-            const store = readStore();
+            const store = await readStore();
             const list = targetType === 'lead' ? store.leads : store.enquiries;
             const item = list.find(x => x.id === id);
             if (item) {
                 item.status = newStatus || 'Contacted';
                 item.updatedAt = new Date().toISOString();
-                writeStore(store);
+                await writeStore(store);
                 return res.status(200).json({ status: 'success', message: 'Status updated' });
             }
             return res.status(404).json({ status: 'error', message: 'Record not found' });
@@ -178,18 +218,18 @@ module.exports = async (req, res) => {
 
         if (action === 'delete-record') {
             const { id, targetType } = body;
-            const store = readStore();
+            const store = await readStore();
             if (targetType === 'lead') {
                 store.leads = store.leads.filter(x => x.id !== id);
             } else {
                 store.enquiries = store.enquiries.filter(x => x.id !== id);
             }
-            writeStore(store);
+            await writeStore(store);
             return res.status(200).json({ status: 'success', message: 'Record deleted' });
         }
 
         if (action === 'clear-all') {
-            writeStore({ enquiries: [], leads: [] });
+            await writeStore({ enquiries: [], leads: [] });
             return res.status(200).json({ status: 'success', message: 'All records cleared' });
         }
 
